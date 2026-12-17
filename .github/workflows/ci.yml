@@ -1,0 +1,41 @@
+name: CI 工程质量与评测门禁
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出仓库代码
+        uses: actions/checkout@v4
+
+      - name: 配置 Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: 安装锁定依赖
+        run: npm ci
+
+      - name: TypeScript 类型检查
+        run: npm run typecheck
+
+      - name: ESLint 静态规范检查
+        run: npm run lint:eslint
+
+      - name: 运行全部单元测试（版式 / 翻译 / 混合检索与护栏）
+        run: |
+          npm run test:pdf-layout
+          npm run test:translation
+          npm run test:rag
+
+      - name: 运行公开论文可复现消融评测基准
+        run: npm run eval:rag
+
+      - name: 生产构建验证
+        run: npm run build

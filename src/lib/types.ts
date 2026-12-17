@@ -1,10 +1,9 @@
 export type PaperBlockKind = "title" | "heading" | "paragraph" | "list" | "caption" | "metadata" | "equation";
 
 /**
- * Increment when the PDF text-layout heuristics change in a way that should
- * trigger a one-time reparse for documents already stored in IndexedDB.
+ * PDF 文本版面启发式规则版本号；升级后自动触发已存文献的一次性重解析。
  */
-export const PAPER_LAYOUT_VERSION = 2;
+export const PAPER_LAYOUT_VERSION = 3;
 
 export interface IPaperTextBlock {
   id: string;
@@ -27,6 +26,14 @@ export interface IPaperOutlineItem {
   level: number;
 }
 
+export interface IPaperFigureIndex {
+  id: string;
+  kind: "figure" | "table" | "equation";
+  label: string;
+  caption: string;
+  pageNumber: number;
+}
+
 export type TextQuality = "good" | "low" | "scanned";
 
 export interface IPaperHighlight {
@@ -40,10 +47,79 @@ export interface IPaperHighlight {
 }
 
 export interface IChatCitation {
+  chunkId?: string;
   pageNumber: number;
   section?: string;
   excerpt: string;
+  /** 用于在原版 PDF 中精准匹配并高亮对应文本区域的锚点句 */
+  anchorText?: string;
   score: number;
+  bm25Score?: number;
+  semanticScore?: number;
+  rrfScore?: number;
+  matchedTerms?: string[];
+  /** 多文献检索场景下的来源文献信息 */
+  paperId?: string;
+  paperName?: string;
+}
+
+export type QueryIntentType =
+  | "evidence_fact"
+  | "method_architecture"
+  | "comparison_ablation"
+  | "limitation_critique"
+  | "terminology_formula"
+  | "overview_summary";
+
+export interface IQueryIntent {
+  type: QueryIntentType;
+  label: string;
+  confidence: number;
+  topK: number;
+  preferredSections: string[];
+  guardrailTriggered: boolean;
+  guardrailReason?: string;
+  resolvedQuery: string;
+  usedConversationContext: boolean;
+}
+
+export interface IClaimVerification {
+  statement: string;
+  citedPages: number[];
+  status: "supported" | "weak" | "unverified";
+  supportScore: number;
+  numericMismatch: boolean;
+  missingNumbers?: string[];
+}
+
+export interface IAnswerVerificationReport {
+  groundingScore: number;
+  totalClaims: number;
+  supportedClaims: number;
+  weakClaims: number;
+  unverifiedClaims: number;
+  numericMismatchCount: number;
+  rejectedPages: number[];
+  claims: IClaimVerification[];
+}
+
+export interface IRetrievalTrace {
+  intent: IQueryIntent;
+  retrievalMode: "hybrid-rrf" | "bm25" | "literal";
+  originalQuery: string;
+  expandedQuery: string;
+  rewrittenQuery?: string;
+  allowedPages: number[];
+  candidateCount: number;
+  latencyMs: number;
+  verification?: IAnswerVerificationReport;
+}
+
+export interface IEvidenceFocusTarget {
+  pageNumber: number;
+  excerpt?: string;
+  anchorText?: string;
+  nonce: number;
 }
 
 export interface ILayoutTranslationCache {
@@ -52,6 +128,16 @@ export interface ILayoutTranslationCache {
   regions: Record<string, string>;
   previous?: { version: number; sourceKey: string; regions: Record<string, string> };
   history?: Array<{ version: number; sourceKey: string; regions: Record<string, string> }>;
+}
+
+export type AiProviderId = "deepseek" | "qwen" | "siliconflow" | "openai" | "ollama" | "custom";
+
+export interface IAiProviderConfig {
+  providerId: AiProviderId;
+  baseUrl: string;
+  model: string;
+  visionModel?: string;
+  requiresKey: boolean;
 }
 
 // 文献类型定义
@@ -67,6 +153,7 @@ export interface IPaper {
   pageCount?: number;
   pages?: IPaperPage[];
   outline?: IPaperOutlineItem[];
+  figures?: IPaperFigureIndex[];
   textQuality?: TextQuality;
   fileBlob?: Blob;
   fileUrl?: string;
@@ -90,5 +177,6 @@ export interface IChatMessage {
   timestamp: number;
   citations?: IChatCitation[];
   citationWarning?: string;
+  trace?: IRetrievalTrace;
   demo?: boolean;
 }

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  BookOpen, CheckCircle2, FileText, Key, Loader2, Settings,
+  BookOpen, CheckCircle2, Cpu, FileText, Key, Loader2, Settings,
   PlayCircle, Trash2, Upload, XCircle,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -15,10 +15,19 @@ import {
 } from "@/components/ui/alert-dialog";
 import { usePaper } from "@/contexts/PaperContext";
 import { useApiKeyStatus } from "@/hooks/use-api-key-status";
-import { clearApiKey, getApiKey, isApiKeyRemembered, setApiKey } from "@/lib/apiKeyStore";
+import {
+  AI_PROVIDER_PRESETS,
+  clearApiKey,
+  getApiKey,
+  getDefaultProviderConfig,
+  getProviderConfig,
+  isApiKeyRemembered,
+  setApiKey,
+  setProviderConfig,
+} from "@/lib/apiKeyStore";
 import { testDeepSeekApiKey } from "@/lib/deepseek";
 import { cn } from "@/lib/utils";
-import type { IPaper } from "@/lib/types";
+import type { AiProviderId, IAiProviderConfig, IPaper } from "@/lib/types";
 import { toast } from "sonner";
 import { createDemoPaper } from "@/lib/demoPaper";
 
@@ -40,6 +49,7 @@ export default function PaperSidebar({ mobile = false, onNavigate }: PaperSideba
   const [isDragging, setIsDragging] = useState(false);
   const [deleteCandidate, setDeleteCandidate] = useState<IPaper | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [providerConfig, setLocalProviderConfig] = useState<IAiProviderConfig>(() => getProviderConfig());
   const [apiKeyInput, setApiKeyInput] = useState(getApiKey());
   const [rememberKey, setRememberKey] = useState(isApiKeyRemembered());
   const [testingKey, setTestingKey] = useState(false);
@@ -107,14 +117,15 @@ export default function PaperSidebar({ mobile = false, onNavigate }: PaperSideba
           pageCount: result.pageCount,
           pages: result.pages,
           outline: result.outline,
+          figures: result.figures,
           textQuality: result.textQuality,
         });
         if (result.textQuality === "scanned") {
-          toast.warning(`《${file.name}》疑似扫描版，建议先进行 OCR`);
+          toast.warning(`《${file.name}》疑似扫描版，建议先进行 OCR 或使用视觉区域精解`);
         } else if (result.textQuality === "low") {
           toast.warning(`《${file.name}》文本较少，问答结果可能不完整`);
         } else {
-          toast.success(`《${file.name}》解析完成，共 ${result.pageCount} 页`);
+          toast.success(`《${file.name}》解析完成，共 ${result.pageCount} 页 · 提取 ${result.figures.length} 个图表/公式索引`);
         }
       } catch (error) {
         const message = error instanceof Error ? error.message : "未知错误";
@@ -127,25 +138,39 @@ export default function PaperSidebar({ mobile = false, onNavigate }: PaperSideba
     }
   }, [addPaper, updatePaper]);
 
-  const handleSaveApiKey = () => {
-    if (apiKeyInput.trim().length < 10) {
-      toast.error("请输入有效的 API Key");
+  const handleSelectProvider = (providerId: AiProviderId) => {
+    const preset = getDefaultProviderConfig(providerId);
+    setLocalProviderConfig(preset);
+  };
+
+  const handleSaveApiConfig = () => {
+    if (providerConfig.requiresKey && apiKeyInput.trim().length < 10) {
+      toast.error("当前模型服务需要有效的 API Key（本地 Ollama 可免 Key）");
       return;
     }
-    setApiKey(apiKeyInput.trim(), rememberKey);
+    if (!providerConfig.baseUrl.trim() || !providerConfig.model.trim()) {
+      toast.error("请填写完整的 Base URL 和对话模型名称");
+      return;
+    }
+    setProviderConfig(providerConfig, rememberKey);
+    if (apiKeyInput.trim()) {
+      setApiKey(apiKeyInput.trim(), rememberKey);
+    } else if (!providerConfig.requiresKey) {
+      clearApiKey();
+    }
     setSettingsOpen(false);
-    toast.success(rememberKey ? "API Key 已保存在此浏览器" : "API Key 仅在本次会话中保存");
+    toast.success(`已切换至 ${AI_PROVIDER_PRESETS[providerConfig.providerId].name}（${providerConfig.model}）`);
   };
 
   const handleTestApiKey = async () => {
-    if (apiKeyInput.trim().length < 10) {
+    if (providerConfig.requiresKey && apiKeyInput.trim().length < 10) {
       toast.error("请先输入 API Key");
       return;
     }
     setTestingKey(true);
     try {
-      await testDeepSeekApiKey(apiKeyInput.trim());
-      toast.success("DeepSeek 连接成功");
+      await testDeepSeekApiKey(apiKeyInput.trim(), providerConfig);
+      toast.success(`${AI_PROVIDER_PRESETS[providerConfig.providerId].name} 接口连通性测试通过`);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "连接测试失败");
     } finally {
@@ -167,6 +192,8 @@ export default function PaperSidebar({ mobile = false, onNavigate }: PaperSideba
     return <CheckCircle2 className="h-4 w-4 text-emerald-600" aria-label="解析完成" />;
   };
 
+  const activePreset = AI_PROVIDER_PRESETS[getProviderConfig().providerId];
+
   return (
     <aside
       className="relative flex h-full min-h-0 shrink-0 flex-col border-r border-sidebar-border bg-sidebar"
@@ -186,7 +213,7 @@ export default function PaperSidebar({ mobile = false, onNavigate }: PaperSideba
           onMouseDown={() => {
             isResizing.current = true;
             document.body.style.cursor = "col-resize";
-            document.body.style.userSelect = "none";
+            document.body.style.userSelect = "";
           }}
           onKeyDown={(event) => {
             if (event.key === "ArrowLeft") setWidth((value) => Math.max(240, value - 16));
@@ -200,8 +227,8 @@ export default function PaperSidebar({ mobile = false, onNavigate }: PaperSideba
           <BookOpen className="h-5 w-5 text-primary" />
         </div>
         <div className="min-w-0">
-          <h1 className="truncate text-base font-semibold text-sidebar-foreground">文献研读助手</h1>
-          <p className="text-xs text-sidebar-foreground/60">传智杯 · 可追溯 AI 学术阅读</p>
+          <h1 className="truncate text-base font-semibold text-sidebar-foreground">EvidenceTrace</h1>
+          <p className="text-xs text-sidebar-foreground/60">可追溯双语文献研读引擎</p>
         </div>
       </div>
 
@@ -260,10 +287,10 @@ export default function PaperSidebar({ mobile = false, onNavigate }: PaperSideba
                   addPaper(createDemoPaper());
                   setActiveTab("reader");
                   onNavigate?.();
-                  toast.success("已载入无需 API Key 的评审演示样例");
+                  toast.success("已载入双栏原版 PDF 离线评审样例");
                 }}
               >
-                <PlayCircle className="mr-1.5 h-3.5 w-3.5" />体验演示样例
+                <PlayCircle className="mr-1.5 h-3.5 w-3.5" />体验双栏评审样例
               </Button>
             </div>
           ) : (
@@ -286,7 +313,7 @@ export default function PaperSidebar({ mobile = false, onNavigate }: PaperSideba
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-sm font-medium">{paper.name}</span>
                       <span className="mt-0.5 block text-xs text-sidebar-foreground/50">
-                        {paper.demo ? "内置演示" : formatFileSize(paper.size)}{paper.pageCount ? ` · ${paper.pageCount} 页` : ""}
+                        {paper.demo ? "双栏离线样例" : formatFileSize(paper.size)}{paper.pageCount ? ` · ${paper.pageCount} 页` : ""}
                       </span>
                       {(paper.status === "parsing" || paper.status === "uploading") && (
                         <Progress value={paper.progress ?? 0} className="mt-2 h-1" />
@@ -312,29 +339,100 @@ export default function PaperSidebar({ mobile = false, onNavigate }: PaperSideba
       </div>
 
       <div className="space-y-2 border-t border-sidebar-border px-4 py-3">
-        <Dialog open={settingsOpen} onOpenChange={setSettingsOpen}>
+        <Dialog
+          open={settingsOpen}
+          onOpenChange={(open) => {
+            setSettingsOpen(open);
+            if (open) {
+              setLocalProviderConfig(getProviderConfig());
+              setApiKeyInput(getApiKey());
+              setRememberKey(isApiKeyRemembered());
+            }
+          }}
+        >
           <DialogTrigger asChild>
             <Button variant="ghost" size="sm" className="w-full justify-start gap-2 text-sidebar-foreground/70">
-              <Settings className="h-4 w-4" />API 设置
-              <span className={cn("ml-auto h-2 w-2 rounded-full", apiConfigured ? "bg-emerald-500" : "bg-amber-500")} />
+              <Settings className="h-4 w-4" />
+              <span className="truncate">模型与 API 设置</span>
+              <span className={cn("ml-auto h-2 w-2 shrink-0 rounded-full", apiConfigured ? "bg-emerald-500" : "bg-amber-500")} />
             </Button>
           </DialogTrigger>
-          <DialogContent>
+          <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg">
             <DialogHeader>
-              <DialogTitle className="flex items-center gap-2"><Key className="h-5 w-5" />DeepSeek API 设置</DialogTitle>
-              <DialogDescription>用于摘要、检索问答、对比和笔记生成。</DialogDescription>
+              <DialogTitle className="flex items-center gap-2"><Cpu className="h-5 w-5" />多模型 OpenAI 兼容配置</DialogTitle>
+              <DialogDescription>支持 DeepSeek、阿里云百炼、硅基流动、OpenAI 及本地 Ollama 免 Key 离线推理。</DialogDescription>
             </DialogHeader>
-            <div className="space-y-4 py-3">
-              <div className="space-y-2">
-                <Label htmlFor="api-key">API Key</Label>
-                <Input id="api-key" type="password" autoComplete="off" placeholder="sk-..." value={apiKeyInput} onChange={(event) => setApiKeyInput(event.target.value)} />
+            <div className="space-y-4 py-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="provider-preset">模型供应商预设</Label>
+                <select
+                  id="provider-preset"
+                  value={providerConfig.providerId}
+                  onChange={(event) => handleSelectProvider(event.target.value as AiProviderId)}
+                  className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-xs"
+                >
+                  {Object.values(AI_PROVIDER_PRESETS).map((preset) => (
+                    <option key={preset.providerId} value={preset.providerId}>
+                      {preset.name}
+                    </option>
+                  ))}
+                </select>
+                <p className="text-xs text-muted-foreground">
+                  {AI_PROVIDER_PRESETS[providerConfig.providerId].description}
+                </p>
               </div>
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <Label htmlFor="api-base-url">API Base URL</Label>
+                  <Input
+                    id="api-base-url"
+                    value={providerConfig.baseUrl}
+                    onChange={(event) => setLocalProviderConfig((prev) => ({ ...prev, baseUrl: event.target.value }))}
+                    placeholder="https://api.deepseek.com/v1"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="chat-model">对话与翻译模型</Label>
+                  <Input
+                    id="chat-model"
+                    value={providerConfig.model}
+                    onChange={(event) => setLocalProviderConfig((prev) => ({ ...prev, model: event.target.value }))}
+                    placeholder="deepseek-chat"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <Label htmlFor="vision-model">多模态视觉模型（可选，用于图表/公式截图精解）</Label>
+                <Input
+                  id="vision-model"
+                  value={providerConfig.visionModel ?? ""}
+                  onChange={(event) => setLocalProviderConfig((prev) => ({ ...prev, visionModel: event.target.value }))}
+                  placeholder="如 qwen-vl-plus / Qwen/Qwen2.5-VL-72B-Instruct / gpt-4o"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <Label htmlFor="api-key" className="flex items-center gap-1.5">
+                  <Key className="h-3.5 w-3.5" />API Key{!providerConfig.requiresKey && "（可选）"}
+                </Label>
+                <Input
+                  id="api-key"
+                  type="password"
+                  autoComplete="off"
+                  placeholder={AI_PROVIDER_PRESETS[providerConfig.providerId].keyPlaceholder}
+                  value={apiKeyInput}
+                  onChange={(event) => setApiKeyInput(event.target.value)}
+                />
+              </div>
+
               <div className="flex items-start gap-2">
                 <Checkbox id="remember-key" checked={rememberKey} onCheckedChange={(checked) => setRememberKey(checked === true)} />
                 <Label htmlFor="remember-key" className="font-normal leading-snug">在此浏览器中长期保存；关闭时只保留到当前会话结束</Label>
               </div>
               <p className="rounded-md bg-muted px-3 py-2 text-xs leading-relaxed text-muted-foreground">
-                Key 仅存放在当前浏览器；调用 AI 时会直接发送给 DeepSeek，不经过本站服务器。
+                配置与 Key 仅存放在当前浏览器；调用 AI 时由浏览器直连所选接口，不经过任何第三方中转服务器。
               </p>
             </div>
             <DialogFooter className="gap-2 sm:justify-between">
@@ -342,13 +440,19 @@ export default function PaperSidebar({ mobile = false, onNavigate }: PaperSideba
                 <Button variant="outline" onClick={handleTestApiKey} disabled={testingKey}>
                   {testingKey && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}测试连接
                 </Button>
-                {apiConfigured && <Button variant="ghost" onClick={() => { clearApiKey(); setApiKeyInput(""); toast.success("API Key 已删除"); }}>删除 Key</Button>}
+                {apiConfigured && providerConfig.requiresKey && (
+                  <Button variant="ghost" onClick={() => { clearApiKey(); setApiKeyInput(""); toast.success("API Key 已删除"); }}>
+                    删除 Key
+                  </Button>
+                )}
               </div>
-              <Button onClick={handleSaveApiKey}>保存</Button>
+              <Button onClick={handleSaveApiConfig}>保存配置</Button>
             </DialogFooter>
           </DialogContent>
         </Dialog>
-        <p className="px-1 text-xs text-sidebar-foreground/40">PDF、笔记和对话保存在此浏览器</p>
+        <p className="truncate px-1 text-xs text-sidebar-foreground/40">
+          {apiConfigured ? `当前：${activePreset.name}` : "PDF、笔记和对话保存在此浏览器"}
+        </p>
       </div>
 
       <AlertDialog open={Boolean(deleteCandidate)} onOpenChange={(open) => !open && setDeleteCandidate(null)}>

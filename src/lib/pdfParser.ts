@@ -1,7 +1,7 @@
 import * as pdfjsLib from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { PAPER_LAYOUT_VERSION } from "./types";
-import type { IPaperOutlineItem, IPaperPage, IPaperTextBlock, PaperBlockKind, TextQuality } from "./types";
+import type { IPaperFigureIndex, IPaperOutlineItem, IPaperPage, IPaperTextBlock, PaperBlockKind, TextQuality } from "./types";
 
 // 配置worker
 pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
@@ -11,6 +11,7 @@ export interface IPdfParseResult {
   pageCount: number;
   pages: IPaperPage[];
   outline: IPaperOutlineItem[];
+  figures: IPaperFigureIndex[];
   textQuality: TextQuality;
 }
 
@@ -225,6 +226,52 @@ function extractOutline(pages: IPaperPage[]): IPaperOutlineItem[] {
   return outline.slice(0, 80);
 }
 
+/**
+ * 提取论文中的图注、表注和显著公式索引，供阅读器快速跳转。
+ */
+export function extractFigures(pages: IPaperPage[]): IPaperFigureIndex[] {
+  const figures: IPaperFigureIndex[] = [];
+  const seen = new Set<string>();
+  const captionPattern = /^((?:Fig(?:ure)?\.?|Table|Tab\.?|Algorithm|图|表)\s*[\d一二三四五六七八九十]+(?:[.\-a-zA-Z0-9]+)?)\s*([.:：]?\s*.*)$/i;
+
+  for (const page of pages) {
+    const blocks = page.blocks?.length
+      ? page.blocks.map((b) => ({ kind: b.kind, text: b.text }))
+      : page.text.split("\n\n").map((t) => ({ kind: "paragraph" as const, text: t }));
+
+    for (const [index, block] of blocks.entries()) {
+      const normalized = block.text.replace(/\s+/g, " ").trim();
+      const match = normalized.match(captionPattern);
+      if (match) {
+        const label = match[1].trim();
+        const key = `${page.pageNumber}:${label.toLowerCase()}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const isTable = /^(?:table|tab|表)/i.test(label);
+        figures.push({
+          id: `fig-${page.pageNumber}-${index}`,
+          kind: isTable ? "table" : "figure",
+          label,
+          caption: normalized.slice(0, 180),
+          pageNumber: page.pageNumber,
+        });
+      } else if (block.kind === "equation" && normalized.length >= 8 && normalized.length <= 140) {
+        const key = `eq:${page.pageNumber}:${normalized.slice(0, 32)}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        figures.push({
+          id: `eq-${page.pageNumber}-${index}`,
+          kind: "equation",
+          label: `公式 P.${page.pageNumber}`,
+          caption: normalized,
+          pageNumber: page.pageNumber,
+        });
+      }
+    }
+  }
+  return figures.slice(0, 60);
+}
+
 function assessTextQuality(pages: IPaperPage[]): TextQuality {
   const nonEmptyPages = pages.filter((page) => page.text.replace(/\s/g, "").length >= 40).length;
   const totalCharacters = pages.reduce((sum, page) => sum + page.text.replace(/\s/g, "").length, 0);
@@ -263,6 +310,7 @@ export async function parsePdfFile(
     pageCount,
     pages,
     outline: extractOutline(pages),
+    figures: extractFigures(pages),
     textQuality: assessTextQuality(pages),
   };
 }

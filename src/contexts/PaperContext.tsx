@@ -1,5 +1,5 @@
 import { createContext, useContext, useState, useCallback, useEffect, useRef, type ReactNode } from "react";
-import type { IPaper } from "@/lib/types";
+import type { IEvidenceFocusTarget, IPaper } from "@/lib/types";
 import { loadPapers, removePaper, savePaper } from "@/lib/paperStore";
 
 interface PaperContextType {
@@ -9,9 +9,15 @@ interface PaperContextType {
   isHydrating: boolean;
   activeTab: string;
   previewPage: number;
+  evidenceFocus: IEvidenceFocusTarget | null;
+  pendingQuestion: string | null;
   setActivePaperId: (id: string | null) => void;
   setActiveTab: (tab: string) => void;
   openPage: (pageNumber: number) => void;
+  openEvidence: (pageNumber: number, options?: { excerpt?: string; anchorText?: string; paperId?: string }) => void;
+  clearEvidenceFocus: () => void;
+  askInChat: (question: string) => void;
+  clearPendingQuestion: () => void;
   addPaper: (paper: IPaper) => void;
   updatePaper: (id: string, updates: Partial<IPaper>) => void;
   deletePaper: (id: string) => void;
@@ -25,6 +31,8 @@ export function PaperProvider({ children }: { children: ReactNode }) {
   const [isHydrating, setIsHydrating] = useState(true);
   const [activeTab, setActiveTab] = useState("summary");
   const [previewPage, setPreviewPage] = useState(1);
+  const [evidenceFocus, setEvidenceFocus] = useState<IEvidenceFocusTarget | null>(null);
+  const [pendingQuestion, setPendingQuestion] = useState<string | null>(null);
   const objectUrls = useRef(new Set<string>());
 
   useEffect(() => {
@@ -65,6 +73,7 @@ export function PaperProvider({ children }: { children: ReactNode }) {
     setPapers((prev) => [paper, ...prev]);
     setActivePaperId(paper.id);
     setPreviewPage(1);
+    setEvidenceFocus(null);
     void savePaper(paper).catch((error) => console.error("保存文献失败:", error));
   }, []);
 
@@ -97,7 +106,37 @@ export function PaperProvider({ children }: { children: ReactNode }) {
 
   const openPage = useCallback((pageNumber: number) => {
     setPreviewPage(Math.max(1, pageNumber));
+    setEvidenceFocus(null);
     setActiveTab("reader");
+  }, []);
+
+  const openEvidence = useCallback((
+    pageNumber: number,
+    options?: { excerpt?: string; anchorText?: string; paperId?: string },
+  ) => {
+    if (options?.paperId) setActivePaperId(options.paperId);
+    const targetPage = Math.max(1, pageNumber);
+    setPreviewPage(targetPage);
+    setEvidenceFocus({
+      pageNumber: targetPage,
+      excerpt: options?.excerpt,
+      anchorText: options?.anchorText,
+      nonce: Date.now(),
+    });
+    setActiveTab("reader");
+  }, []);
+
+  const clearEvidenceFocus = useCallback(() => {
+    setEvidenceFocus(null);
+  }, []);
+
+  const askInChat = useCallback((question: string) => {
+    setPendingQuestion(question);
+    setActiveTab("chat");
+  }, []);
+
+  const clearPendingQuestion = useCallback(() => {
+    setPendingQuestion(null);
   }, []);
 
   const activePaper = papers.find((p) => p.id === activePaperId) || null;
@@ -111,9 +150,15 @@ export function PaperProvider({ children }: { children: ReactNode }) {
         isHydrating,
         activeTab,
         previewPage,
+        evidenceFocus,
+        pendingQuestion,
         setActivePaperId,
         setActiveTab,
         openPage,
+        openEvidence,
+        clearEvidenceFocus,
+        askInChat,
+        clearPendingQuestion,
         addPaper,
         updatePaper,
         deletePaper,

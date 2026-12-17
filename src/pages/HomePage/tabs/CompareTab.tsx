@@ -42,7 +42,8 @@ export function CompareTab() {
     setLoading(true);
     setResult("");
     try {
-      const fullText = await callDeepSeek(buildComparisonPrompt(selected), (chunk) => {
+      const { messages } = buildComparisonPrompt(selected);
+      const fullText = await callDeepSeek(messages, (chunk) => {
         setResult((current) => current + chunk);
       });
       setResult(fullText);

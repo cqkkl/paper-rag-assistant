@@ -340,3 +340,65 @@ export function migrateParagraphTranslations(next: PageRegion[], old: PageRegion
   }
   return result;
 }
+
+/**
+ * 证据回溯定位算法：根据证据卡锚点文本，在当前 PDF 页的版式区域中找到最匹配的原文段落坐标框。
+ */
+export function findBestMatchingRegion(regions: PageRegion[], evidenceText: string): PageRegion | null {
+  const clean = (value: string) =>
+    value
+      .replace(/⟦(?:sup|sub):[^⟦⟧]+⟧/gu, " ")
+      .toLowerCase()
+      .replace(/[^a-z0-9\u3400-\u9fff]+/g, " ")
+      .trim();
+
+  const normalizedQuery = clean(evidenceText);
+  if (normalizedQuery.length < 6) return null;
+
+  const queryWords = [...new Set(normalizedQuery.split(/\s+/).filter((w) => w.length >= 2))];
+  const queryBigrams: string[] = [];
+  const rawWords = normalizedQuery.split(/\s+/).filter(Boolean);
+  for (let i = 0; i < rawWords.length - 1; i += 1) {
+    queryBigrams.push(`${rawWords[i]} ${rawWords[i + 1]}`);
+  }
+
+  let bestRegion: PageRegion | null = null;
+  let bestScore = 0;
+
+  for (const region of regions) {
+    if (region.preserve) continue;
+    const normalizedRegion = clean(region.text);
+    if (normalizedRegion.length < 8) continue;
+
+    let score = 0;
+    // 直接子串包含命中（高置信度）
+    const snippet = normalizedQuery.slice(0, Math.min(48, normalizedQuery.length));
+    if (snippet.length >= 14 && normalizedRegion.includes(snippet)) {
+      score += 8;
+    }
+    // 连续双词短语命中
+    if (queryBigrams.length) {
+      let bigramHits = 0;
+      for (const bg of queryBigrams) {
+        if (normalizedRegion.includes(bg)) bigramHits += 1;
+      }
+      score += (bigramHits / queryBigrams.length) * 5;
+    }
+    // 词项集合重合率
+    if (queryWords.length) {
+      const regionWordSet = new Set(normalizedRegion.split(/\s+/));
+      let wordHits = 0;
+      for (const w of queryWords) {
+        if (regionWordSet.has(w)) wordHits += 1;
+      }
+      score += (wordHits / queryWords.length) * 3;
+    }
+
+    if (score > bestScore && score >= 1.1) {
+      bestScore = score;
+      bestRegion = region;
+    }
+  }
+
+  return bestRegion;
+}

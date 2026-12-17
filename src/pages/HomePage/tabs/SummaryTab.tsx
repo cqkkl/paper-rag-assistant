@@ -60,8 +60,9 @@ export function SummaryTab() {
         onTryDemo={() => {
           addPaper(createDemoPaper());
           setActiveTab("reader");
-          toast.success("评审演示样例已载入，可直接体验双语精读与证据问答");
+          toast.success("双栏原版 PDF 评审样例已载入，可直接体验原位译文与段落级证据溯源");
         }}
+        onOpenBenchmark={() => setActiveTab("benchmark")}
       />
     );
   }

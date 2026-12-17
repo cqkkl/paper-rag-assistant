@@ -25,7 +25,20 @@ class SimplePdfPageBuilder {
     });
   }
 
-  /** 带上标/下标的行绘制辅助（用于真实触发 pdfLayout 的 attachScripts 算法） */
+  /** 估算标准 Type1 Helvetica 文本精确宽度（pt），确保上标紧贴宿主词尾被 pdfLayout 准确绑定 */
+  private measureHelvetica(value: string, size: number): number {
+    let units = 0;
+    for (const ch of value) {
+      if ("ijlI!|.,:;'` ".includes(ch)) units += 0.278;
+      else if ("frt-()[]\"/".includes(ch)) units += 0.333;
+      else if ("mwMW".includes(ch)) units += 0.833;
+      else if (ch >= "A" && ch <= "Z") units += 0.667;
+      else units += 0.525;
+    }
+    return units * size;
+  }
+
+  /** 带上标/下标的行绘制辅助（精准对齐 Helvetica 实际字宽，真实触发 pdfLayout 的 attachScripts 算法） */
   textWithScript(
     prefix: string,
     script: string,
@@ -35,16 +48,15 @@ class SimplePdfPageBuilder {
     y: number,
     size: number,
   ) {
-    const approxCharW = size * 0.48;
-    const prefixW = prefix.length * approxCharW;
+    const prefixW = this.measureHelvetica(prefix, size);
     const scriptSize = Number((size * 0.62).toFixed(1));
     const scriptY = kind === "sup" ? y + size * 0.34 : y - size * 0.2;
-    const scriptX = x + prefixW + 1;
-    const scriptW = script.length * scriptSize * 0.55;
+    const scriptX = x + prefixW + 0.6;
+    const scriptW = this.measureHelvetica(script, scriptSize);
     this.text(prefix, x, y, size);
     this.text(script, scriptX, scriptY, scriptSize);
     if (suffix) {
-      this.text(suffix, scriptX + scriptW + 1.5, y, size);
+      this.text(suffix, scriptX + scriptW + 0.8, y, size);
     }
   }
 
@@ -223,8 +235,8 @@ export function generateDemoAcademicPdfBlob(): Blob {
     "reading into a transparent verification loop.",
   ], 318, 322);
 
-  // Footer
-  p1.text("Page 1", 294, 34, 8.5, "F1", [0.45, 0.5, 0.58]);
+  // Footer（纯数字页码，自动归类为 label 保留原位）
+  p1.text("1", 304, 34, 8.5, "F1", [0.45, 0.5, 0.58]);
 
   // ===== Page 2: Vector Chart + Table + Layout Engine (Two-Column) =====
   const p2 = new SimplePdfPageBuilder();
@@ -327,7 +339,7 @@ export function generateDemoAcademicPdfBlob(): Blob {
     "remain strictly within the user's local device.",
   ], 318, 406);
 
-  p2.text("Page 2", 294, 34, 8.5, "F1", [0.45, 0.5, 0.58]);
+  p2.text("2", 304, 34, 8.5, "F1", [0.45, 0.5, 0.58]);
 
   const bytes = buildPdfBytes([p1.buildStream(), p2.buildStream()]);
   const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
@@ -360,7 +372,7 @@ const DEMO_TRANSLATION_RULES: Array<[RegExp, string]> = [
   [/^4\.\s*LAYOUT-PRESERVING TRANSLATION$/i, "4. 保留版式原位翻译"],
   [/Our geometry engine detects vertical column/i, "几何排版引擎先检测垂直栏缝再合并段落。内联上下标通过结构化标记与宿主词句绑定，防止模型在翻译过程中遗漏或移动引用角标。"],
   [/Structured JSON batching maps translations back/i, "结构化 JSON 分批按区域 ID 精确归位译文；截断响应可增量抢救并逐区补译。所有 PDF 文件、译文缓存与研读笔记均持久化保存在浏览器本地 IndexedDB 中。"],
-  [/^Fig\.\s*1\./i, "图 1. 可复现公开基准上的跨语言检索 Recall@5 消融对比（字面匹配 vs BM25+ vs 混合 RRF）。"],
+  [/^Fig\.\s*1\./i, "图 1. 公开基准跨语言 Recall@5 消融对比（字面 / BM25+ / RRF）。"],
   [/^5\.\s*BENCHMARK/i, "5. 评测基准与消融实验"],
   [/To replace synthetic claims with verifiable/i, "为以真实可复现数据替代合成演示指标，我们在精选公开论文评测集（涵盖深度学习、RAG 与生物医学文献）上对比了三种检索模式，并包含不可回答的防幻觉负例。"],
   [/^Table 1\./i, "表 1. 公开论文评测基准上的检索消融实验指标。"],

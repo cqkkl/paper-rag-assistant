@@ -229,30 +229,30 @@ export function BenchmarkTab() {
         </CardHeader>
         <CardContent>
           <div className="max-h-[380px] overflow-auto rounded-md border">
-            <table className="w-full text-left text-xs">
+            <table className="w-full min-w-[660px] text-left text-xs">
               <thead className="sticky top-0 bg-muted text-muted-foreground">
                 <tr>
-                  <th className="px-3 py-2 font-medium">编号</th>
+                  <th className="whitespace-nowrap px-3 py-2 font-medium">编号</th>
                   <th className="px-3 py-2 font-medium">测试问题</th>
-                  <th className="px-3 py-2 font-medium">类型</th>
-                  <th className="px-3 py-2 font-medium">标注页</th>
-                  <th className="px-3 py-2 font-medium">召回 Top-5 页序</th>
-                  <th className="px-3 py-2 font-medium text-right">结果</th>
+                  <th className="whitespace-nowrap px-3 py-2 font-medium">类型</th>
+                  <th className="whitespace-nowrap px-3 py-2 font-medium">标注页</th>
+                  <th className="whitespace-nowrap px-3 py-2 font-medium">召回 Top-5 页序</th>
+                  <th className="whitespace-nowrap px-3 py-2 text-right font-medium">结果</th>
                 </tr>
               </thead>
               <tbody className="divide-y">
                 {filteredCases.map((c) => (
                   <tr key={c.id} className="hover:bg-muted/30">
-                    <td className="px-3 py-2 font-mono text-[11px] text-muted-foreground">{c.id}</td>
+                    <td className="whitespace-nowrap px-3 py-2 font-mono text-[11px] text-muted-foreground">{c.id}</td>
                     <td className="max-w-md px-3 py-2 text-foreground">{c.question}</td>
-                    <td className="px-3 py-2">
+                    <td className="whitespace-nowrap px-3 py-2">
                       <Badge variant="secondary" className="text-[10px] font-normal">{c.crossLanguage ? "中→英" : "英→英"}</Badge>
                     </td>
-                    <td className="px-3 py-2 font-mono">P.{c.expectedPages.join("/")}</td>
-                    <td className="px-3 py-2 font-mono text-muted-foreground">{c.topPages.map((p) => `P.${p}`).join(" → ")}</td>
-                    <td className="px-3 py-2 text-right">
+                    <td className="whitespace-nowrap px-3 py-2 font-mono">P.{c.expectedPages.join("/")}</td>
+                    <td className="whitespace-nowrap px-3 py-2 font-mono text-muted-foreground">{c.topPages.map((p) => `P.${p}`).join(" → ")}</td>
+                    <td className="whitespace-nowrap px-3 py-2 text-right">
                       <span className={cn(
-                        "rounded px-1.5 py-0.5 text-[10px] font-medium",
+                        "inline-block whitespace-nowrap rounded px-1.5 py-0.5 text-[10px] font-medium",
                         c.hitAt1
                           ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-200"
                           : c.hitAt3

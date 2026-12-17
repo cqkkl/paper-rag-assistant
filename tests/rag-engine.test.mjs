@@ -242,3 +242,36 @@ test("verifyAnswerGrounding flags unverified factual assertions without citation
   assert.equal(report.unverifiedClaims, 1);
   assert.ok(report.groundingScore < 60);
 });
+
+test("fuseWithDenseEmbeddings promotes semantically aligned chunks via RRF reranking", () => {
+  const candidates = [
+    { id: "1-0", pageNumber: 1, text: "Lexical overlap only.", anchorText: "", score: 5, bm25Score: 6.0, semanticScore: 0.2, rrfScore: 2.0, matchedTerms: [] },
+    { id: "2-0", pageNumber: 2, text: "True neural dense semantic match.", anchorText: "", score: 2, bm25Score: 1.5, semanticScore: 0.1, rrfScore: 1.0, matchedTerms: [] },
+    { id: "3-0", pageNumber: 3, text: "Irrelevant filler.", anchorText: "", score: 1, bm25Score: 0.5, semanticScore: 0.05, rrfScore: 0.5, matchedTerms: [] },
+  ];
+  const queryVec = [1, 0, 0];
+  const chunkVecs = [
+    [0.1, 0.99, 0],
+    [0.98, 0.2, 0],
+    [0, 0, 1],
+  ];
+  const fused = rag.fuseWithDenseEmbeddings(candidates, queryVec, chunkVecs, 2, 2);
+  assert.equal(fused.length, 2);
+  assert.equal(fused[0].id, "2-0");
+  assert.ok(fused[0].semanticScore > 0.95);
+});
+
+test("provider presets expose recommended dense embedding models for compatible backends", async () => {
+  const store = await loadTs("apiKeyStore");
+  assert.equal(store.getDefaultProviderConfig("siliconflow").embeddingModel, "BAAI/bge-m3");
+  assert.equal(store.getDefaultProviderConfig("qwen").embeddingModel, "text-embedding-v3");
+  assert.equal(store.getDefaultProviderConfig("ollama").embeddingModel, "nomic-embed-text");
+});
+
+test("demo PDF generator emits clean numeric footers and concise Fig 1 translation without overflow", async () => {
+  const blob = demoPdf.generateDemoAcademicPdfBlob();
+  const raw = await blob.text();
+  assert.ok(!raw.includes("(Page 1)"), "Footer should use numeric page label to avoid untranslated region count");
+  const fig1Zh = demoPdf.matchDemoRegionTranslation("Fig. 1. Cross-language retrieval Recall@5 on our reproducible public benchmark");
+  assert.ok(fig1Zh && fig1Zh.length <= 48);
+});

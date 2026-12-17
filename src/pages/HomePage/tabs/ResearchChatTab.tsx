@@ -218,7 +218,7 @@ export function ResearchChatTab() {
                         {message.trace.intent.label}
                       </Badge>
                       <Badge variant="secondary" className="text-[11px] font-normal">
-                        Hybrid-RRF · {message.trace.latencyMs}ms
+                        {message.trace.retrievalMode === "dense-hybrid-rrf" ? "Dense+BM25 RRF" : "Hybrid-RRF"} · {message.trace.latencyMs}ms
                       </Badge>
                       {message.trace.verification && (
                         <Badge variant="outline" className={cn("gap-1 text-[11px] font-medium", groundingBadgeTone(message.trace.verification.groundingScore))}>
@@ -267,6 +267,12 @@ export function ResearchChatTab() {
                         <div className="grid gap-1.5 sm:grid-cols-2">
                           <div><span className="font-medium text-foreground">意图分类：</span>{message.trace.intent.label}（Top-{message.trace.intent.topK}）</div>
                           <div><span className="font-medium text-foreground">页码白名单：</span>{message.trace.allowedPages.length ? message.trace.allowedPages.map((p) => `P.${p}`).join(" / ") : "无"}</div>
+                          <div className="sm:col-span-2">
+                            <span className="font-medium text-foreground">检索语义通道：</span>
+                            {message.trace.retrievalMode === "dense-hybrid-rrf"
+                              ? `真神经网络 Dense Embedding（${message.trace.embeddingModelUsed}）+ 词干 BM25+ RRF 精排`
+                              : "本地 512 维语义指纹 + 词干 BM25+ RRF（配置 Embedding 模型后自动升级）"}
+                          </div>
                           {message.trace.intent.usedConversationContext && (
                             <div className="sm:col-span-2 text-primary">已自动融合上一轮对话语义锚点，解决多轮短追问指代问题。</div>
                           )}

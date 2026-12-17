@@ -403,15 +403,29 @@ export default function PaperSidebar({ mobile = false, onNavigate }: PaperSideba
                 </div>
               </div>
 
-              <div className="space-y-1.5">
-                <Label htmlFor="vision-model">多模态视觉模型（可选，用于图表/公式截图精解）</Label>
-                <Input
-                  id="vision-model"
-                  value={providerConfig.visionModel ?? ""}
-                  onChange={(event) => setLocalProviderConfig((prev) => ({ ...prev, visionModel: event.target.value }))}
-                  placeholder="如 qwen-vl-plus / Qwen/Qwen2.5-VL-72B-Instruct / gpt-4o"
-                />
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <Label htmlFor="vision-model">视觉模型（图表精解 / 扫描 OCR）</Label>
+                  <Input
+                    id="vision-model"
+                    value={providerConfig.visionModel ?? ""}
+                    onChange={(event) => setLocalProviderConfig((prev) => ({ ...prev, visionModel: event.target.value }))}
+                    placeholder="如 qwen-vl-plus / gpt-4o"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="embedding-model">向量模型（可选真 Dense RAG）</Label>
+                  <Input
+                    id="embedding-model"
+                    value={providerConfig.embeddingModel ?? ""}
+                    onChange={(event) => setLocalProviderConfig((prev) => ({ ...prev, embeddingModel: event.target.value }))}
+                    placeholder="如 BAAI/bge-m3 / text-embedding-v3"
+                  />
+                </div>
               </div>
+              <p className="text-[11px] text-muted-foreground">
+                填写向量模型后问答自动升级为「真神经网络 Dense Embedding + BM25+ RRF」；留空或离线时自动降级为本地 512 维语义指纹，零门槛可用。
+              </p>
 
               <div className="space-y-1.5">
                 <Label htmlFor="api-key" className="flex items-center gap-1.5">

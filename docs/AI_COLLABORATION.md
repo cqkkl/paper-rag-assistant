@@ -120,6 +120,23 @@ PDF.js 返回的是带坐标的字符项，不是天然段落。直接拼接会�
 - 新增「框选读图/公式」多模态区域裁剪精解、图表/公式快捷索引、划词一键转笔记/提问；
 - 构建 6 篇开放获取经典论文 × 60 项用例的可复现评测基准（前端「评测实验室」+ CLI `npm run eval:rag`）与 GitHub Actions CI 自动化门禁，全部 43 项单元测试与构建退出码为 0。
 
+## 迭代七：线上浏览器端到端 QA 压测纠偏 + 真 Dense Embedding 精排 + 扫描页视觉 OCR
+
+### 线上真实浏览器验收暴露的问题
+
+在 GitHub Pages 上线后通过真实浏览器全流程验收，发现 4 处细节瑕疵与 2 项技术深水区短板：
+1. 双栏样例第 1 页左栏 `1,2 or` 因 Type1 Helvetica 字符宽度估算偏宽，导致上标未被 `attachScripts` 绑定并透出在中文译文下方形成重影；
+2. 第 2 页 `Fig. 1` 预置译文略超 3 行高度，触发橙框并截断末尾字符；
+3. 预置问答文案首句写“两条核心链路”而正文列出 3 条，评测表窄屏列出现折行；
+4. 纯本地 512 维语义指纹难以应对词表外冷门概念，且扫描版 PDF 缺少应用内 OCR 闭环。
+
+### 改进与验证
+
+- 为 [src/lib/demoPdfGenerator.ts](../src/lib/demoPdfGenerator.ts) 实现精确 Helvetica 字符宽度表，确保上标严格落入 `attachScripts` 阈值内并被完整遮罩；精炼 `Fig. 1` 译文消除橙框，页脚改为规范纯数字；修复问答文案与评测表 `whitespace-nowrap`；
+- 在 [src/lib/rag.ts](../src/lib/rag.ts) 与 [src/lib/deepseek.ts](../src/lib/deepseek.ts) 中新增可选 `/v1/embeddings` 真神经网络稠密向量通道（含内存缓存、RRF 精排与静默降级），支持硅基流动 `BAAI/bge-m3`、百炼 `text-embedding-v3`、OpenAI 与本地 Ollama `nomic-embed-text`；
+- 在 [src/components/PdfParallelReader.tsx](../src/components/PdfParallelReader.tsx) 中为无文本层扫描页增加「一键视觉 OCR 识别本页」按钮，直接回写可检索文本层打通扫描件问答闭环；
+- 单元测试总数增至 **46 项**（含 `fuseWithDenseEmbeddings` 精排与演示 PDF 回归断言），全部通过。
+
 ## 人机分工原则
 
 - 人负责目标、取舍、视觉判断、真实性边界和最终验收。

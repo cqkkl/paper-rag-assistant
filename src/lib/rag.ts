@@ -548,6 +548,82 @@ export function retrieveRelevantChunks(
 }
 
 /**
+ * 稠密向量余弦相似度（适配任意维度 OpenAI / BGE-M3 / Qwen / Ollama Embedding 向量）。
+ */
+export function denseCosineSimilarity(a: number[], b: number[]): number {
+  const len = Math.min(a.length, b.length);
+  if (!len) return 0;
+  let dot = 0;
+  let normA = 0;
+  let normB = 0;
+  for (let i = 0; i < len; i += 1) {
+    dot += a[i] * b[i];
+    normA += a[i] * a[i];
+    normB += b[i] * b[i];
+  }
+  const denom = Math.sqrt(normA) * Math.sqrt(normB);
+  return denom > 0 ? dot / denom : 0;
+}
+
+/**
+ * 神经网络 Dense Embedding + BM25+ 精排融合（RRF）：
+ * 将外部真实向量模型返回的语义相似度与本地 BM25+ 词项打分进行倒数排名融合，并维持页多样性。
+ */
+export function fuseWithDenseEmbeddings(
+  candidates: RagChunk[],
+  queryEmbedding: number[],
+  chunkEmbeddings: number[][],
+  limit = 7,
+  maxPerPage = 3,
+): RagChunk[] {
+  if (!candidates.length || candidates.length !== chunkEmbeddings.length) {
+    return candidates.slice(0, limit);
+  }
+  const scored = candidates.map((chunk, index) => ({
+    ...chunk,
+    semanticScore: Number(Math.max(0, denseCosineSimilarity(queryEmbedding, chunkEmbeddings[index])).toFixed(4)),
+  }));
+
+  const bm25Order = [...scored].sort((a, b) => b.bm25Score - a.bm25Score);
+  const denseOrder = [...scored].sort((a, b) => b.semanticScore - a.semanticScore);
+  const bm25Rank = new Map(bm25Order.map((c, idx) => [c.id, idx + 1]));
+  const denseRank = new Map(denseOrder.map((c, idx) => [c.id, idx + 1]));
+
+  const fused = scored.map((item) => {
+    const rBm25 = bm25Rank.get(item.id) ?? scored.length;
+    const rDense = denseRank.get(item.id) ?? scored.length;
+    const rrfRaw = ((item.bm25Score > 0 ? 0.45 / (RRF_K + rBm25) : 0) + 0.55 / (RRF_K + rDense)) * 100;
+    const score = Number((rrfRaw + item.bm25Score * 0.06 + item.semanticScore * 1.4).toFixed(4));
+    return {
+      ...item,
+      rrfScore: Number(rrfRaw.toFixed(4)),
+      score,
+    };
+  }).sort((a, b) => b.score - a.score);
+
+  const selected: RagChunk[] = [];
+  const overflow: RagChunk[] = [];
+  const pageCounter = new Map<number, number>();
+  for (const item of fused) {
+    const count = pageCounter.get(item.pageNumber) ?? 0;
+    if (count < maxPerPage) {
+      selected.push(item);
+      pageCounter.set(item.pageNumber, count + 1);
+      if (selected.length >= limit) break;
+    } else {
+      overflow.push(item);
+    }
+  }
+  if (selected.length < limit) {
+    for (const item of overflow) {
+      selected.push(item);
+      if (selected.length >= limit) break;
+    }
+  }
+  return selected;
+}
+
+/**
  * 跨文献混合检索：从多篇论文中均衡召回带论文与页码出处的证据块。
  */
 export function retrieveMultiPaperChunks(

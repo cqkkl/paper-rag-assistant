@@ -23,8 +23,73 @@ function resolveProviderConfig(): IAiProviderConfig {
     baseUrl: DEFAULT_API_BASE,
     model: DEFAULT_MODEL,
     visionModel: "",
+    embeddingModel: "",
     requiresKey: true,
   };
+}
+
+const embeddingCache = new Map<string, number[]>();
+
+/**
+ * 调用 OpenAI 兼容 /embeddings 接口获取真实神经网络稠密向量，带内存缓存与静默降级。
+ */
+export async function fetchDenseEmbeddings(
+  inputs: string[],
+  signal?: AbortSignal,
+): Promise<{ vectors: number[][]; model: string } | null> {
+  const config = resolveProviderConfig();
+  const embeddingModel = config.embeddingModel?.trim();
+  if (!embeddingModel || !inputs.length) return null;
+
+  const apiKey = apiKeyStore.getApiKey?.() ?? "";
+  if (config.requiresKey && !apiKey) return null;
+
+  const baseUrl = config.baseUrl.replace(/\/+$/, "");
+  const normalizedInputs = inputs.map((text) => text.replace(/\s+/g, " ").trim().slice(0, 1200));
+  const missingIndices: number[] = [];
+  const missingTexts: string[] = [];
+  const vectors: Array<number[] | null> = normalizedInputs.map((text, idx) => {
+    const key = `${baseUrl}|${embeddingModel}|${text}`;
+    const hit = embeddingCache.get(key);
+    if (hit) return hit;
+    missingIndices.push(idx);
+    missingTexts.push(text);
+    return null;
+  });
+
+  if (missingTexts.length > 0) {
+    try {
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+      const response = await fetch(`${baseUrl}/embeddings`, {
+        method: "POST",
+        signal,
+        headers,
+        body: JSON.stringify({
+          model: embeddingModel,
+          input: missingTexts,
+        }),
+      });
+      if (!response.ok) return null;
+      const data = await response.json();
+      const rows = Array.isArray(data?.data) ? data.data : [];
+      if (rows.length !== missingTexts.length) return null;
+      for (let i = 0; i < rows.length; i += 1) {
+        const embedding = rows[i]?.embedding;
+        if (!Array.isArray(embedding) || !embedding.length) return null;
+        const targetIdx = missingIndices[i];
+        vectors[targetIdx] = embedding;
+        const key = `${baseUrl}|${embeddingModel}|${missingTexts[i]}`;
+        if (embeddingCache.size > 400) embeddingCache.clear();
+        embeddingCache.set(key, embedding);
+      }
+    } catch {
+      return null;
+    }
+  }
+
+  if (vectors.some((v) => !v)) return null;
+  return { vectors: vectors as number[][], model: embeddingModel };
 }
 
 export async function testDeepSeekApiKey(
@@ -289,16 +354,38 @@ export async function prepareChatRequest(
     }
   }
 
-  const chunks = rag.retrieveRelevantChunks(paper, retrievalQuery, intent.topK, {
+  // 第一阶段：本地 Hybrid-RRF 粗排召回候选池
+  const coarseLimit = Math.max(intent.topK, 18);
+  const coarseChunks = rag.retrieveRelevantChunks(paper, retrievalQuery, coarseLimit, {
     mode: "hybrid",
     intent,
   });
+
+  // 第二阶段（可选增强）：若配置了神经网络 Embedding 模型，则对候选池执行真稠密向量 + BM25+ RRF 精排
+  let chunks = coarseChunks.slice(0, intent.topK);
+  let retrievalMode: IRetrievalTrace["retrievalMode"] = "hybrid-rrf";
+  let embeddingModelUsed: string | undefined;
+
+  if (coarseChunks.length > 1 && rag.fuseWithDenseEmbeddings) {
+    const denseResult = await fetchDenseEmbeddings(
+      [intent.resolvedQuery, ...coarseChunks.map((c) => c.text)],
+      signal,
+    );
+    if (denseResult && denseResult.vectors.length === coarseChunks.length + 1) {
+      const [queryVec, ...chunkVecs] = denseResult.vectors;
+      chunks = rag.fuseWithDenseEmbeddings(coarseChunks, queryVec, chunkVecs, intent.topK, 3);
+      retrievalMode = "dense-hybrid-rrf";
+      embeddingModelUsed = denseResult.model;
+    }
+  }
+
   const allowedPages = [...new Set(chunks.map((chunk) => chunk.pageNumber))].sort((a, b) => a - b);
   const finishedAt = typeof performance !== "undefined" ? performance.now() : Date.now();
 
   const trace: IRetrievalTrace = {
     intent,
-    retrievalMode: "hybrid-rrf",
+    retrievalMode,
+    embeddingModelUsed,
     originalQuery: question,
     expandedQuery,
     rewrittenQuery,
@@ -413,4 +500,42 @@ export async function analyzePdfRegionWithVision(
   ];
 
   return callDeepSeek(messages, onChunk, signal, { model: visionModel, temperature: 0.2, maxTokens: 2048 });
+}
+
+/**
+ * 扫描版 PDF 一键视觉 OCR：使用已配置的多模态视觉模型提取整页可检索纯文本（保留自然段落与阅读顺序）。
+ */
+export async function extractTextFromPageImageWithVision(
+  imageDataUrl: string,
+  pageNumber: number,
+  paperName: string,
+  signal?: AbortSignal,
+): Promise<string> {
+  const config = resolveProviderConfig();
+  const visionModel = config.visionModel?.trim();
+  if (!visionModel) {
+    throw new Error("请先在左侧「模型与 API 设置」中选择支持多模态的供应商（如阿里云百炼 Qwen-VL、硅基流动、OpenAI 或本地 Ollama LLaVA）并配置视觉模型后再执行视觉 OCR。");
+  }
+
+  const messages: ChatMessage[] = [
+    {
+      role: "system",
+      content: `你是高精度学术论文 OCR 识别引擎。请逐字识别用户提供的扫描版论文第 ${pageNumber} 页图像中的所有正文、标题、图注、表注和公式。
+要求：
+1. 若页面为双栏排版，严格按「先左栏从上到下，再右栏从上到下」的自然阅读顺序输出；
+2. 保留章节编号、原文语言（英文保持英文、中文保持中文）、公式符号与数字，不要自行翻译或概括；
+3. 段落之间空一行，仅输出识别出的论文原文，不要添加任何解释性前后缀。`,
+    },
+    {
+      role: "user",
+      content: [
+        { type: "text", text: `请对《${paperName}》第 ${pageNumber} 页执行高精度 OCR 文本提取：` },
+        { type: "image_url", image_url: { url: imageDataUrl } },
+      ],
+    },
+  ];
+
+  const text = await callDeepSeek(messages, undefined, signal, { model: visionModel, temperature: 0.1, maxTokens: 4096 });
+  if (!text.trim()) throw new Error("视觉 OCR 未返回有效文字，请重试");
+  return text.trim();
 }

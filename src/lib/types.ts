@@ -105,7 +105,8 @@ export interface IAnswerVerificationReport {
 
 export interface IRetrievalTrace {
   intent: IQueryIntent;
-  retrievalMode: "hybrid-rrf" | "bm25" | "literal";
+  retrievalMode: "dense-hybrid-rrf" | "hybrid-rrf" | "bm25" | "literal";
+  embeddingModelUsed?: string;
   originalQuery: string;
   expandedQuery: string;
   rewrittenQuery?: string;
@@ -137,6 +138,7 @@ export interface IAiProviderConfig {
   baseUrl: string;
   model: string;
   visionModel?: string;
+  embeddingModel?: string;
   requiresKey: boolean;
 }
 

@@ -20,8 +20,9 @@ import {
 } from "@/lib/pdfLayout";
 import { translateRegions } from "@/lib/layoutTranslation";
 import { matchDemoRegionTranslation } from "@/lib/demoPdfGenerator";
-import { analyzePdfRegionWithVision } from "@/lib/deepseek";
+import { analyzePdfRegionWithVision, extractTextFromPageImageWithVision } from "@/lib/deepseek";
 import { hasVisionModelConfigured } from "@/lib/apiKeyStore";
+import type { IPaperPage } from "@/lib/types";
 import { toast } from "sonner";
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
@@ -84,10 +85,11 @@ export function PdfParallelReader({ onTextMode }: { onTextMode?: () => void }) {
   const [glossary, setGlossary] = useState(activePaper?.translationGlossary ?? "");
   const [selection, setSelection] = useState<{ text: string; rects: Array<{ x: number; y: number; width: number; height: number }> } | null>(null);
 
-  // 多模态区域截图精解状态
+  // 多模态区域截图精解与扫描页视觉 OCR 状态
   const [snipMode, setSnipMode] = useState(false);
   const [snipDraft, setSnipDraft] = useState<{ startX: number; startY: number; rect: CropRect } | null>(null);
   const [visionModal, setVisionModal] = useState<{ imageUrl: string; question: string; answer: string; loading: boolean; error: string } | null>(null);
+  const [ocrBusy, setOcrBusy] = useState(false);
 
   const stored = activePaper?.layoutTranslations?.[previewPage];
 
@@ -431,6 +433,42 @@ export function PdfParallelReader({ onTextMode }: { onTextMode?: () => void }) {
     }
   };
 
+  const runPageVisionOcr = async () => {
+    if (!original.current || !activePaper || ocrBusy) return;
+    visionRequest.current?.abort();
+    const controller = new AbortController();
+    visionRequest.current = controller;
+    setOcrBusy(true);
+    setError("");
+    try {
+      const imageUrl = original.current.toDataURL("image/jpeg", 0.88);
+      const extracted = await extractTextFromPageImageWithVision(imageUrl, previewPage, activePaper.name, controller.signal);
+      if (controller.signal.aborted) return;
+      const existingPages: IPaperPage[] = activePaper.pages?.length
+        ? [...activePaper.pages]
+        : Array.from({ length: activePaper.pageCount ?? previewPage }, (_, idx) => ({ pageNumber: idx + 1, text: "" }));
+      const idx = existingPages.findIndex((p) => p.pageNumber === previewPage);
+      if (idx >= 0) existingPages[idx] = { ...existingPages[idx], text: extracted, blocks: undefined };
+      else existingPages.push({ pageNumber: previewPage, text: extracted });
+      existingPages.sort((a, b) => a.pageNumber - b.pageNumber);
+      const nextTextContent = existingPages.map((p) => `\n--- 第 ${p.pageNumber} 页 ---\n${p.text}`).join("");
+      updatePaper(activePaper.id, {
+        pages: existingPages,
+        textContent: nextTextContent,
+        textQuality: "good",
+      });
+      toast.success(`第 ${previewPage} 页视觉 OCR 完成（识别 ${extracted.length} 字符），已写入可检索文本层！可切到「文本精读」翻译或直接问答`);
+    } catch (err) {
+      if (!controller.signal.aborted) {
+        const msg = err instanceof Error ? err.message : "视觉 OCR 失败，请检查视觉模型配置";
+        setError(msg);
+        toast.error(msg);
+      }
+    } finally {
+      if (visionRequest.current === controller) setOcrBusy(false);
+    }
+  };
+
   const saveSelectionToNotes = () => {
     if (!selection || !activePaper) return;
     const snippet = `\n\n> ${selection.text.replace(/\s+/g, " ").trim()} [第${previewPage}页](#page=${previewPage})\n`;
@@ -544,7 +582,15 @@ export function PdfParallelReader({ onTextMode }: { onTextMode?: () => void }) {
 
       {error && <p role="alert" className="rounded-lg border border-destructive/25 bg-destructive/5 p-3 text-sm text-destructive">{error}</p>}
       {stored?.previous?.version === 2 && translatedCount < total && <p className="rounded-lg border bg-card px-3 py-2 text-xs text-muted-foreground">已隔离上一版可能串栏的译文缓存。请继续翻译待完成区域，重新生成逐栏对应的译文；原缓存已备份。</p>}
-      {layout && !total && <p className="rounded-lg border bg-card p-3 text-sm">此页没有可翻译的文本层。原始图像已保留；扫描页可使用上方「框选读图/公式」直接调用视觉模型精解，或先经 OCR 处理。</p>}
+      {layout && !total && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-300/60 bg-amber-50/70 p-3 text-xs text-amber-950 dark:bg-amber-950/30 dark:text-amber-100">
+          <span>此页未检测到内嵌文本层（疑似扫描版 PDF）。可使用多模态视觉模型一键识别本页文字写入检索层，或使用「框选读图/公式」局部精解。</span>
+          <Button size="sm" variant="secondary" disabled={ocrBusy} onClick={() => void runPageVisionOcr()}>
+            {ocrBusy ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <ScanEye className="mr-1.5 h-3.5 w-3.5" />}
+            {ocrBusy ? "视觉 OCR 识别中…" : "一键视觉 OCR 识别本页"}
+          </Button>
+        </div>
+      )}
       {overflow > 0 && <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900">
         <p>{overflow} 个区域译文较长或空间不足。点击橙框可查看完整译文并修订。</p>
         {hidden.length > 0 && <details className="mt-1"><summary className="cursor-pointer">{hidden.length} 个区域保留原文，展开查看译文</summary>

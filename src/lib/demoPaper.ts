@@ -1,6 +1,9 @@
 import { generateDemoAcademicPdfBlob } from "./demoPdfGenerator";
 import { PAPER_LAYOUT_VERSION, type IPaper, type IPaperPage } from "./types";
 
+/** 递增此版本号可自动刷新旧版浏览器 IndexedDB 中缓存的演示样例 */
+export const DEMO_PAPER_VERSION = 2;
+
 const pageTexts = [
   `EvidenceTrace: An Evidence-Aware Hybrid RAG and Layout-Preserving Bilingual Assistant for Verifiable Scientific Literature Reading
 
@@ -138,6 +141,7 @@ export function createDemoPaper(): IPaper {
     textQuality: "good",
     translations,
     demo: true,
+    demoVersion: DEMO_PAPER_VERSION,
     aiSummary: `## 研究背景与痛点
 
 针对英文论文双栏排版错位、反复复制粘贴以及 AI 回答难以核对原文坐标的问题，提出浏览器优先的可验证文献研读工作台 EvidenceTrace。[第1页](#page=1)

@@ -1,5 +1,6 @@
 import { createContext, useContext, useState, useCallback, useEffect, useRef, type ReactNode } from "react";
 import type { IEvidenceFocusTarget, IPaper } from "@/lib/types";
+import { createDemoPaper, DEMO_PAPER_VERSION } from "@/lib/demoPaper";
 import { loadPapers, removePaper, savePaper } from "@/lib/paperStore";
 
 interface PaperContextType {
@@ -42,6 +43,13 @@ export function PaperProvider({ children }: { children: ReactNode }) {
       .then((storedPapers) => {
         if (cancelled) return;
         const restored = storedPapers.map((paper) => {
+          // 若本地缓存了旧版演示样例，自动无感升级为最新双栏 PDF 与预置问答
+          if (paper.demo && paper.demoVersion !== DEMO_PAPER_VERSION) {
+            const fresh = { ...createDemoPaper(), id: paper.id };
+            if (fresh.fileUrl) urls.add(fresh.fileUrl);
+            void savePaper(fresh).catch((error) => console.error("升级演示样例缓存失败:", error));
+            return fresh;
+          }
           const fileUrl = paper.fileBlob ? URL.createObjectURL(paper.fileBlob) : undefined;
           if (fileUrl) urls.add(fileUrl);
           return {

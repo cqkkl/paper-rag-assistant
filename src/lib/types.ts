@@ -170,6 +170,7 @@ export interface IPaper {
   translationClips?: Array<{ id: string; pageNumber: number; source: string; translation: string; target: "zh" | "en"; createdAt: number }>;
   highlights?: IPaperHighlight[];
   demo?: boolean;
+  demoVersion?: number;
 }
 
 export interface IChatMessage {

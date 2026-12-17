@@ -73,6 +73,8 @@ const ACADEMIC_QUERY_EXPANSIONS: Array<[RegExp, string]> = [
   [/编码器|解码器|序列|encoder|decoder|seq2seq/i, "encoder decoder sequence transduction autoregressive stack layers"],
   [/损失函数|目标函数|正则化|loss|objective|regulariz/i, "loss function objective cross-entropy regularization penalty optimization"],
   [/扫描|ocr|文字识别|版式|双栏|角标|layout|ocr|scanned|column/i, "scanned ocr optical character recognition layout column superscript citation"],
+  [/硬件|电路|换能器|阵列|通道|功耗|带宽|容量|瓶颈|hardware|circuit|transducer|array|power|bandwidth|bottleneck/i, "hardware circuit transducer array channel aperture power bandwidth capacity bottleneck sram hbm"],
+  [/初始化|合并|推理|部署|前向|反向|重计算|initializ|merge|inference|deploy|forward|backward/i, "initialize initialization zero gaussian merge deployment inference latency forward backward recompute"],
   [/隐私|安全|本地|浏览器|加密|privacy|security|local|browser/i, "privacy security local browser indexeddb client-side confidential"],
 ];
 
@@ -90,44 +92,50 @@ const FOLLOW_UP_PATTERN = /^(?:那|那么|还有|另外|继续|再说说|详细�
 const INTENT_RULES: Array<{
   type: QueryIntentType;
   label: string;
-  pattern: RegExp;
+  strongPattern: RegExp;
+  weakPattern: RegExp;
   topK: number;
   preferredSections: string[];
 }> = [
   {
     type: "limitation_critique",
     label: "局限与风险审查",
-    pattern: /局限|不足|缺点|问题|风险|挑战|未来|未解决|缺陷|失败|limitation|weakness|future|threat|drawback|fail/i,
+    strongPattern: /局限|不足|缺点|缺陷|短板|未解决|风险|未来工作|未来方向|痛点|限制|limitation|weakness|drawback|future work|threat|fail/i,
+    weakPattern: /挑战|变差|过拟合|干燥|可移植|why did .* worse|bottleneck|challenge/i,
     topK: 7,
-    preferredSections: ["limitation", "discussion", "future", "conclusion", "threat", "局限", "讨论", "不足"],
+    preferredSections: ["limitation", "discussion", "future", "threat", "conclusion", "局限", "讨论", "不足"],
   },
   {
     type: "comparison_ablation",
     label: "实验对比与消融",
-    pattern: /消融|对比|比较|基线|提升|指标|准确率|精度|误差|性能|实验结果|table|ablation|baseline|benchmark|outperform|metric|accuracy|bleu|recall/i,
+    strongPattern: /消融|基线|实验对比|实验结果|对比结果|准确率|误差对比|加速比|提升多少|提升|bleu|exact match|ablation|baseline|outperform|speedup|compare against|accuracy improvement/i,
+    weakPattern: /对比|比较|指标|性能|成绩|表现差异|benchmark|metric|result|validation|table/i,
     topK: 8,
-    preferredSections: ["experiment", "evaluation", "result", "ablation", "table", "benchmark", "实验", "结果", "评估"],
+    preferredSections: ["experiment", "evaluation", "result", "ablation", "validation", "benchmark", "table", "实验", "结果", "评估"],
   },
   {
     type: "terminology_formula",
     label: "公式与术语精解",
-    pattern: /公式|符号|含义|定义|什么是|解释一下|原理|推导|复杂度|equation|formula|define|definition|what is|notation|complexity/i,
+    strongPattern: /公式|数学表达|符号|定义|复杂度|推导|为什么.*受限|equation|formula|notation|definition|what is/i,
+    weakPattern: /含义|解释|原理|维度|计算|o\(n|complexity/i,
     topK: 6,
-    preferredSections: ["method", "preliminar", "formulation", "background", "definition", "方法", "定义", "原理"],
+    preferredSections: ["method", "algorithm", "architecture", "preliminar", "formulation", "background", "bottleneck", "方法", "定义", "原理"],
   },
   {
     type: "method_architecture",
     label: "方法与架构剖析",
-    pattern: /方法|架构|框架|流程|算法|模块|怎么实现|如何工作|步骤|设计|机制|训练|method|architecture|framework|pipeline|algorithm|design|how does/i,
+    strongPattern: /方法|架构|框架|流程|算法|设计|机制|如何实现|如何工作|如何引入|如何初始化|如何利用|如何跟踪|怎么实现|how does|how do|how are|how many layers/i,
+    weakPattern: /模型|模块|步骤|结构|编码|硬件|换能器|训练|更新|区别|method|architecture|framework|pipeline|design|block/i,
     topK: 7,
-    preferredSections: ["method", "approach", "architecture", "model", "framework", "system", "方法", "架构", "设计"],
+    preferredSections: ["method", "approach", "architecture", "model", "algorithm", "design", "hardware", "training", "方法", "架构", "设计"],
   },
   {
     type: "overview_summary",
     label: "全局创新与综述",
-    pattern: /核心创新|主要贡献|总结|概括|摘要|主要讲|解决什么问题|研究背景|motivation|contribution|novelty|overview|summary|abstract|main idea/i,
+    strongPattern: /核心创新|主要贡献|核心贡献|核心思想|总结|概括|摘要|主要讲|解决什么问题|研究背景|motivation|contribution|novelty|overview|summary|abstract|main idea/i,
+    weakPattern: /创新|贡献|亮点|放弃|结合.*缓解|why.*dispens/i,
     topK: 8,
-    preferredSections: ["abstract", "introduction", "conclusion", "overview", "摘要", "引言", "结论"],
+    preferredSections: ["abstract", "introduction", "background", "overview", "摘要", "引言"],
   },
 ];
 
@@ -176,14 +184,30 @@ export function classifyAcademicIntent(
     ? `${lastUserTurn.content.trim()} ${trimmed}`
     : trimmed;
 
-  const matchedRule = INTENT_RULES.find((rule) => rule.pattern.test(resolvedQuery));
-  if (matchedRule) {
+  let bestRule: (typeof INTENT_RULES)[number] | null = null;
+  let bestScore = 0;
+  for (const rule of INTENT_RULES) {
+    let score = 0;
+    const strongMatches = resolvedQuery.match(new RegExp(rule.strongPattern.source, "gi")) ?? [];
+    const weakMatches = resolvedQuery.match(new RegExp(rule.weakPattern.source, "gi")) ?? [];
+    score += strongMatches.length * 2.2 + weakMatches.length * 0.9;
+    if (score > bestScore) {
+      bestScore = score;
+      bestRule = rule;
+    }
+  }
+
+  // 若提问显式询问超参数/优化器/硬件参数数值，优先判为精准事实溯源
+  const isHyperparamFact = /优化器|warmup|批量大小|动量|学习率|超参|硬件.*瓶颈|退化问题是什么|hyperparameter|optimizer|label smoothing/i.test(resolvedQuery)
+    && bestScore < 2.5;
+
+  if (bestRule && bestScore >= 1.5 && !isHyperparamFact) {
     return {
-      type: matchedRule.type,
-      label: matchedRule.label,
-      confidence: 0.88,
-      topK: matchedRule.topK,
-      preferredSections: matchedRule.preferredSections,
+      type: bestRule.type,
+      label: bestRule.label,
+      confidence: Math.min(0.96, Number((0.72 + bestScore * 0.06).toFixed(2))),
+      topK: bestRule.topK,
+      preferredSections: bestRule.preferredSections,
       guardrailTriggered,
       guardrailReason: guardrailTriggered ? "检测到疑似提示注入或越权指令，已强制限定在学术证据边界内作答。" : undefined,
       resolvedQuery,
@@ -284,7 +308,7 @@ function cosineSimilarity(a: Float32Array, b: Float32Array): number {
 }
 
 function detectSection(text: string): string | undefined {
-  const firstLines = text.split("\n").map((line) => line.trim()).filter(Boolean).slice(0, 4);
+  const firstLines = text.split("\n").map((line) => line.trim()).filter((line) => line.length > 0 && line.length <= 90).slice(0, 4);
   return firstLines.find((line) =>
     /^(?:\d+(?:\.\d+)*\.?\s+|第[一二三四五六七八九十百]+[章节]\s*|abstract\b|摘要\b|introduction\b|related work\b|method(?:ology)?\b|experiments?\b|results?\b|discussion\b|limitations?\b|conclusion\b|references\b)/i.test(line),
   );
@@ -446,7 +470,7 @@ export function retrieveRelevantChunks(
     if (mode === "hybrid" && preferredSections.length && chunk.section) {
       const lowerSection = chunk.section.toLowerCase();
       if (preferredSections.some((sec) => lowerSection.includes(sec))) {
-        sectionPrior = 0.35;
+        sectionPrior = 0.72;
       }
     }
 
@@ -485,7 +509,7 @@ export function retrieveRelevantChunks(
     const hasSemanticSignal = item.semanticScore > 0.04;
     const bm25Part = hasLexicalSignal ? 0.62 / (RRF_K + rBm25) : 0;
     const semPart = hasSemanticSignal ? 0.38 / (RRF_K + rSem) : 0;
-    const rrfRaw = (bm25Part + semPart) * 100 + item.sectionPrior * 0.45;
+    const rrfRaw = (bm25Part + semPart) * 100 + item.sectionPrior * 0.75;
     // 兼顾原始分数区分度，避免并列
     const score = Number((rrfRaw + item.bm25Score * 0.08 + item.semanticScore * 0.8).toFixed(4));
     return {

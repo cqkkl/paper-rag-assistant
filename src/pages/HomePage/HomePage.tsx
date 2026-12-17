@@ -1,6 +1,6 @@
 import { lazy, Suspense } from "react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { FileText, MessageCircle, StickyNote, Sparkles, Languages, GitCompareArrows, Loader2, CircleAlert } from "lucide-react";
+import { FileText, MessageCircle, StickyNote, Sparkles, Languages, GitCompareArrows, Loader2, CircleAlert, FlaskConical } from "lucide-react";
 import { usePaper } from "@/contexts/PaperContext";
 import { useApiKeyStatus } from "@/hooks/use-api-key-status";
 
@@ -9,6 +9,7 @@ const ResearchChatTab = lazy(() => import("./tabs/ResearchChatTab").then((module
 const ResearchNotesTab = lazy(() => import("./tabs/ResearchNotesTab").then((module) => ({ default: module.ResearchNotesTab })));
 const BilingualReaderTab = lazy(() => import("./tabs/BilingualReaderTab").then((module) => ({ default: module.BilingualReaderTab })));
 const CompareTab = lazy(() => import("./tabs/CompareTab").then((module) => ({ default: module.CompareTab })));
+const BenchmarkTab = lazy(() => import("./tabs/BenchmarkTab").then((module) => ({ default: module.BenchmarkTab })));
 
 function TabFallback() {
   return <div className="flex min-h-[240px] items-center justify-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />正在加载功能…</div>;
@@ -65,6 +66,10 @@ export default function HomePage() {
               <GitCompareArrows className="h-4 w-4" />
               多文献对比
             </TabsTrigger>
+            <TabsTrigger value="benchmark" className="gap-2">
+              <FlaskConical className="h-4 w-4" />
+              评测实验室
+            </TabsTrigger>
           </TabsList>
           </div>
 
@@ -82,6 +87,9 @@ export default function HomePage() {
           </TabsContent>
           <TabsContent value="compare" className="mt-0">
             <Suspense fallback={<TabFallback />}><CompareTab /></Suspense>
+          </TabsContent>
+          <TabsContent value="benchmark" className="mt-0">
+            <Suspense fallback={<TabFallback />}><BenchmarkTab /></Suspense>
           </TabsContent>
         </Tabs>
       </div>
